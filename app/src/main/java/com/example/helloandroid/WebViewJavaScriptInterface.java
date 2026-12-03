@@ -22,7 +22,6 @@ import retrofit2.converter.gson.GsonConverterFactory;
 import ru.rustore.sdk.billingclient.RuStoreBillingClient;
 import ru.rustore.sdk.billingclient.RuStoreBillingClientFactory;
 import ru.rustore.sdk.billingclient.model.purchase.PaymentResult;
-import ru.rustore.sdk.billingclient.model.purchase.PurchaseState;
 import ru.rustore.sdk.billingclient.usecase.PurchasesUseCase;
 import ru.rustore.sdk.review.RuStoreReviewManager;
 import ru.rustore.sdk.review.RuStoreReviewManagerFactory;
@@ -60,7 +59,7 @@ public class WebViewJavaScriptInterface{
         List<Map<String, String>> failRequests = StorageUtil.getSavedQueries(activity.getApplicationContext());
         for (Map<String, String> failRequest : failRequests) {
             postRequest(Constants.GAME_URL, failRequest.get("productId"), failRequest.get("playerId"),
-                    failRequest.get("invoiceId"));
+                    failRequest.get("invoiceId"), failRequest.get("purchaseId"));
         }
 
         reviewManager = RuStoreReviewManagerFactory.INSTANCE.create(activity.getApplicationContext());
@@ -113,31 +112,16 @@ public class WebViewJavaScriptInterface{
     }
 
     private void confirmPurchase(PaymentResult.Success purchase, String playerId) {
-        PurchasesUseCase purchasesUseCase = billingClient.getPurchases();
-        purchasesUseCase.confirmPurchase(purchase.getPurchaseId())
-                .addOnSuccessListener(confirm -> {
-                    PurchasesUseCase purchasesUseCase1 = billingClient.getPurchases();
-                    purchasesUseCase1.getPurchaseInfo(purchase.getPurchaseId())
-                            .addOnSuccessListener(result -> {
-                                if (result.getPurchaseState().equals(PurchaseState.PAID)
-                                || result.getPurchaseState().equals(PurchaseState.CONSUMED)) {
-                                    postRequest(Constants.GAME_URL, purchase.getProductId(), playerId, purchase.getInvoiceId());
-                                }
-                            })
-                            .addOnFailureListener(throwable -> {
-                                Log.i("ERROR", throwable.getLocalizedMessage());
-                                Toast.makeText(activity.getApplicationContext(),
-                                        "Ошибка при получении информации о покупке", Toast.LENGTH_SHORT).show();
-                            });
-                })
-                .addOnFailureListener(throwable -> {
-                    Log.i("ERROR", throwable.getLocalizedMessage());
-                    Toast.makeText(activity.getApplicationContext(),
-                            "Ошибка при подтверждении покупки: " + throwable.getLocalizedMessage(), Toast.LENGTH_SHORT).show();
-                });
+        // The server checks the invoice while it is still unpaid-confirmed. confirmPurchase
+        // (RuStore consume) runs only after the server has granted the goods.
+        postRequest(Constants.GAME_URL, purchase.getProductId(), playerId,
+                purchase.getInvoiceId(), purchase.getPurchaseId());
     }
 
-    private void postRequest(String url, String productId, String playerId, String invoiceId) {
+    private void postRequest(String url, String productId, String playerId, String invoiceId, String purchaseId) {
+        if (productId == null || playerId == null || invoiceId == null) {
+            return;
+        }
         String signature = HmacUtil.generateSignature(productId + playerId + invoiceId);
 
         Retrofit retrofit = new Retrofit.Builder()
@@ -152,31 +136,43 @@ public class WebViewJavaScriptInterface{
         call.enqueue(new Callback<Void>() {
             @Override
             public void onResponse(Call<Void> call, Response<Void> response) {
-                Map<String, String> params = new HashMap<>();
-
-                params.put("productId", productId);
-                params.put("playerId", playerId);
-                params.put("invoiceId", invoiceId);
-
+                if (!response.isSuccessful()) {
+                    savePending(productId, playerId, invoiceId, purchaseId);
+                    Log.e("BILLING", "Server refused purchase: " + response.code());
+                    return;
+                }
+                Map<String, String> params = pending(productId, playerId, invoiceId, purchaseId);
                 StorageUtil.removeQuery(activity.getApplicationContext(), params);
+                if (purchaseId != null && !purchaseId.isEmpty()) {
+                    billingClient.getPurchases().confirmPurchase(purchaseId)
+                            .addOnFailureListener(throwable ->
+                                    Log.e("BILLING", "confirmPurchase failed: " + throwable.getLocalizedMessage()));
+                }
                 Log.i("BILLING", "Success buy");
             }
 
             @Override
             public void onFailure(Call<Void> call, Throwable throwable) {
-                Map<String, String> params = new HashMap<>();
-
-                params.put("productId", productId);
-                params.put("playerId", playerId);
-                params.put("invoiceId", invoiceId);
-
-                StorageUtil.saveRequest(activity.getApplicationContext(), params);
-
+                savePending(productId, playerId, invoiceId, purchaseId);
                 Log.i("ERROR", throwable.getLocalizedMessage());
                 Toast.makeText(activity.getApplicationContext(),
                         "Ошибка при подтверждении покупки: " + throwable.getLocalizedMessage(), Toast.LENGTH_LONG).show();
-
             }
         });
+    }
+
+    private void savePending(String productId, String playerId, String invoiceId, String purchaseId) {
+        StorageUtil.saveRequest(activity.getApplicationContext(), pending(productId, playerId, invoiceId, purchaseId));
+    }
+
+    private static Map<String, String> pending(String productId, String playerId, String invoiceId, String purchaseId) {
+        Map<String, String> params = new HashMap<>();
+        params.put("productId", productId);
+        params.put("playerId", playerId);
+        params.put("invoiceId", invoiceId);
+        if (purchaseId != null) {
+            params.put("purchaseId", purchaseId);
+        }
+        return params;
     }
 }
