@@ -41,6 +41,7 @@ import retrofit2.converter.gson.GsonConverterFactory;
 import ru.rustore.sdk.pay.PurchaseInteractor;
 import ru.rustore.sdk.pay.RuStorePayClient;
 import ru.rustore.sdk.pay.UserInteractor;
+import ru.rustore.sdk.pay.model.AcknowledgementState;
 import ru.rustore.sdk.pay.model.DeveloperPayload;
 import ru.rustore.sdk.pay.model.PreferredPurchaseType;
 import ru.rustore.sdk.pay.model.Product;
@@ -109,7 +110,7 @@ public class WebViewJavaScriptInterface{
         try {
             List<Map<String, String>> failRequests = StorageUtil.getSavedQueries(activity.getApplicationContext());
             for (Map<String, String> f : failRequests) {
-                postRequest(Constants.GAME_URL, f.get("productId"), State.PLAYER_ID, f.get("invoiceId"),
+                postRequest(Constants.GAME_URL, f.get("productId"), f.get("playerId"), f.get("invoiceId"),
                         f.get("purchaseId"));
             }
         } catch (Exception ignore) {
@@ -257,25 +258,11 @@ public class WebViewJavaScriptInterface{
         return 34;
     }
 
-    private void confirmPurchase(String purchaseId, String productId, String playerId, String invoiceId) {
-        PurchaseInteractor purchaseInteractor = RuStorePayClient.Companion.getInstance().getPurchaseInteractor();
-
-        purchaseInteractor.confirmTwoStepPurchase(
-                new PurchaseId(purchaseId),
-                null
-        ).addOnSuccessListener( success -> {
-            postRequest(Constants.GAME_URL, productId, playerId, invoiceId, purchaseId);
-
-            appmetricaEvent(productId, purchaseId, playerId);
-            // Логика успешного подтверждения покупки
-        }).addOnFailureListener(throwable -> {
-            Toast.makeText(activity, "Ошибка при подтверждении покупки, подождите несколько минут или обратитесь в поддержку", Toast.LENGTH_LONG).show();
-            // Обработка ошибки
-        });
-    }
-
     private void postRequest(String url, String productId, String playerId, String invoiceId,
                              String purchaseId) {
+        if (productId == null || playerId == null || invoiceId == null) {
+            return;
+        }
         String signature = HmacUtil.generateSignature(productId + playerId + invoiceId);
 
         Retrofit retrofit = new Retrofit.Builder()
@@ -290,8 +277,19 @@ public class WebViewJavaScriptInterface{
         c.enqueue(new Callback<Void>() {
             @Override
             public void onResponse(@NonNull Call<Void> call, @NonNull Response<Void> response) {
+                if (!response.isSuccessful()) {
+                    Log.w("BILLING", "Server refused purchase: " + response.code());
+                    return;
+                }
                 Map<String, String> params = convert(productId, playerId, invoiceId, purchaseId);
-                StorageUtil.removeQuery(activity.getApplicationContext(), params);
+                if (purchaseId == null || purchaseId.isEmpty()) {
+                    StorageUtil.removeQuery(activity.getApplicationContext(), params);
+                    return;
+                }
+                RuStorePayClient.Companion.getInstance().getPurchaseInteractor()
+                        .updateAcknowledgementState(new PurchaseId(purchaseId), AcknowledgementState.ACKNOWLEDGED, null)
+                        .addOnSuccessListener(state -> StorageUtil.removeQuery(activity.getApplicationContext(), params))
+                        .addOnFailureListener(error -> Log.w("BILLING", "Failed to acknowledge delivery", error));
             }
 
             @Override
@@ -362,7 +360,9 @@ public class WebViewJavaScriptInterface{
         params.put("productId", productId);
         params.put("playerId", playerId);
         params.put("invoiceId", invoiceId);
-        params.put("purchaseId", purchaseId);
+        if (purchaseId != null) {
+            params.put("purchaseId", purchaseId);
+        }
         return params;
     }
 
