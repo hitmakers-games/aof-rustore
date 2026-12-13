@@ -6,6 +6,7 @@ import androidx.lifecycle.LifecycleOwner;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.WebSettings;
@@ -18,11 +19,13 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String API_KEY = "fsdfsodfni43of43";
 
+    private final StartupTiming startupTiming = new StartupTiming();
     private WebView webView = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (savedInstanceState == null) startupTiming.start(SystemClock.elapsedRealtime());
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         setContentView(R.layout.activity_main);
@@ -40,10 +43,9 @@ public class MainActivity extends AppCompatActivity {
         AppMetricaConfig config = AppMetricaConfig.newConfigBuilder(API_KEY).build();
         AppMetrica.activate(this, config);
 
+        webView.addJavascriptInterface(new WebViewJavaScriptInterface(this, startupTiming), "app");
+        startupTiming.beforeLoad(SystemClock.elapsedRealtime());
         webView.loadUrl(Constants.GAME_URL);
-
-        webView.getSettings().setJavaScriptEnabled(true);
-        webView.addJavascriptInterface(new WebViewJavaScriptInterface(this), "app");
     }
 
     @Override

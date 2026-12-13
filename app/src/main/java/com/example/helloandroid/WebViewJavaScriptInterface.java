@@ -34,6 +34,13 @@ import ru.rustore.sdk.review.model.ReviewInfo;
 public class WebViewJavaScriptInterface{
     private static final String TAG = "RuStoreBillingClient";
     private final Activity activity;
+    private final StartupTiming startupTiming;
+
+    @JavascriptInterface
+    public String getStartupTiming() {
+        return startupTiming.take();
+    }
+
     RuStoreBillingClient billingClient;
 
     private RuStoreReviewManager reviewManager;
@@ -42,13 +49,14 @@ public class WebViewJavaScriptInterface{
     /*
      * Need a reference to the context in order to sent a post message
      */
-    public WebViewJavaScriptInterface(Activity activity) {
+    WebViewJavaScriptInterface(Activity activity, StartupTiming startupTiming) {
         final String consoleApplicationId = "5670079";
         final String deeplinkScheme = "zazer.mobi";
 
         final boolean debugLogs = false;
 
         this.activity = activity;
+        this.startupTiming = startupTiming;
 
         billingClient = RuStoreBillingClientFactory.INSTANCE.create(
                 activity.getApplicationContext(),
