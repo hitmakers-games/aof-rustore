@@ -13,6 +13,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.view.KeyEvent;
 import android.view.View;
@@ -31,6 +32,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String API_KEY = "58cceae9-e3aa-4099-b49b-3fab2c8a5b7f";
     private IntentInteractor intentInteractor;
 
+    private final StartupTiming startupTiming = new StartupTiming();
     private WebView webView = null;
     private LinearLayout noInternetLayout;
     private Button retryButton;
@@ -38,6 +40,7 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (savedInstanceState == null) startupTiming.start(SystemClock.elapsedRealtime());
         super.onCreate(savedInstanceState);
 
         intentInteractor = RuStorePayClient.Companion.getInstance().getIntentInteractor();
@@ -78,8 +81,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        checkConnectionAndLoad();
-
         // Initializing the AppMetrica SDK.
         AppMetricaConfig config = AppMetricaConfig.newConfigBuilder(API_KEY).build();
         AppMetrica.activate(this, config);
@@ -87,9 +88,8 @@ public class MainActivity extends AppCompatActivity {
 
         webView.getSettings().setJavaScriptEnabled(true);
         AppMetrica.initWebViewReporting(webView);
-        webView.loadUrl(Constants.GAME_URL);
-
-        webView.addJavascriptInterface(new WebViewJavaScriptInterface(this, webView), "app");
+        webView.addJavascriptInterface(new WebViewJavaScriptInterface(this, webView, startupTiming), "app");
+        checkConnectionAndLoad();
 
         boolean isFirstRun = PreferenceManager.getDefaultSharedPreferences(this)
                 .getBoolean("first_run", true);
@@ -119,8 +119,11 @@ public class MainActivity extends AppCompatActivity {
         if (isConnected()) {
             webView.setVisibility(View.VISIBLE);
             noInternetLayout.setVisibility(View.GONE);
+            startupTiming.beforeLoad(SystemClock.elapsedRealtime());
             webView.loadUrl(Constants.GAME_URL);
         } else {
+            // Exclude the time spent waiting for a retry tap.
+            startupTiming.cancel();
             webView.setVisibility(View.GONE);
             noInternetLayout.setVisibility(View.VISIBLE);
         }
