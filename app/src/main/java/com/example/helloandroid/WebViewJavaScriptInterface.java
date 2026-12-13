@@ -67,6 +67,13 @@ public class WebViewJavaScriptInterface{
     private static final String PRODUCTS_CALLBACK = "onRustoreProducts";
 
     private final Activity activity;
+    private final StartupTiming startupTiming;
+
+    @JavascriptInterface
+    public String getStartupTiming() {
+        return startupTiming.take();
+    }
+
     private final WebView webView;
 
     private final RuStoreReviewManager reviewManager;
@@ -75,8 +82,9 @@ public class WebViewJavaScriptInterface{
     /*
      * Need a reference to the context in order to sent a post message
      */
-    public WebViewJavaScriptInterface(Activity activity, WebView webView) {
+    WebViewJavaScriptInterface(Activity activity, WebView webView, StartupTiming startupTiming) {
         this.activity = activity;
+        this.startupTiming = startupTiming;
         this.webView = webView;
 
         reviewManager = RuStoreReviewManagerFactory.INSTANCE.create(activity.getApplicationContext());
